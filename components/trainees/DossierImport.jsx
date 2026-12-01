@@ -1,6 +1,7 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { sb } from '@/lib/supabase';
+import { fetchAll } from '@/lib/hooks';
 import { fmtMedium } from '@/lib/dates';
 import { parseDossier, parseDossierByHeader, isHeadedDossier } from '@/lib/parseDossier';
 import { executeDossierSync, makeMatcher, matchTrainerName, planDossierSync, rowsToCorrect } from '@/lib/dossierSync';
@@ -11,7 +12,18 @@ import { ErrorText, Modal, Spinner } from '../ui';
 
 
 // Manager: import trainees (and their attendance) straight from the Dossier sheet
-export default function DossierImport({ trainers, trainees, onClose, onDone }) {
+export default function DossierImport({ trainers, trainees: pageTrainees, onClose, onDone }) {
+  // EVERY trainee in the app (in training, handed over, left – all except deleted), read fresh from the database.
+  // The Trainees page list can be filtered, and a trainee missing from it would look "new" and be added again.
+  const [allTrainees, setAllTrainees] = useState(null);
+  const loadAll = async () => {
+    const list = await fetchAll(() => sb().from('trainees').select('*').order('id'));
+    if (!list.length) return pageTrainees;   // could not read: fall back to the page's list
+    setAllTrainees(list);
+    return list;
+  };
+  useEffect(() => { loadAll().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const trainees = allTrainees || pageTrainees;
   const { profile, now, settings } = useApp();
   const cutoff = settings?.dossier_from_date || null;
   const [text, setText] = useState('');
@@ -97,7 +109,8 @@ export default function DossierImport({ trainers, trainees, onClose, onDone }) {
       // Trainees imported earlier with wrong dates get corrected by their (pre-cut-off) sheet rows; nothing is removed
       const fixRows = rowsToCorrect(parsedFile.before || [], parsed.rows, trainees, cutoff);
       const switched = new Set(trainees.filter((t) => t._assign?.length).map((t) => t.id));
-      const plan = planDossierSync([...parsed.rows, ...fixRows], trainees, (n) => trainerFor({ trainerName: n }), { switched });
+      const fresh = await loadAll().catch(() => trainees);   // latest list right before saving
+      const plan = planDossierSync([...parsed.rows, ...fixRows], fresh, (n) => trainerFor({ trainerName: n }), { switched });
       const res = await executeDossierSync(sb(), plan, { withAttendance, overwrite, createdBy: profile.id, onProgress: setProgress });
       if (res.errors.length) setError(`Saved with some problems: ${res.errors.slice(0, 3).join('; ')}${res.errors.length > 3 ? ` (+${res.errors.length - 3} more)` : ''}`);
       onDone(`Dossier imported: ${res.added} added, ${res.updated} updated${fixRows.length ? ` (${fixRows.length} with wrong dates corrected)` : ''}${withAttendance && res.days ? `, ${res.days} attendance days saved` : ''}.`);
