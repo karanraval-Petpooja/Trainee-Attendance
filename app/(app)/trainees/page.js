@@ -15,6 +15,7 @@ import BulkRagModal from '@/components/trainees/BulkRagModal';
 import PeriodEditor from '@/components/trainees/PeriodEditor';
 import NhtFeedbackShare from '@/components/NhtFeedbackShare';
 import { FEEDBACK_FORMS } from '@/lib/feedbackForms';
+import '@/lib/status';
 
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
@@ -533,11 +534,11 @@ function HandoverModal({ items: initialItems, mode, onClose, onDone, onSetRag, t
         {!isHandover
           ? (date ? `They appear on their trainer's register again from ${fmtMedium(date)}. Their earlier attendance is kept.` : '')
           : outcome === 'failed' ? ''
-          : dateOptional
-            ? `Not joining: removed from training attendance straight away (register, alerts, monthly sheet). Status: ${OUTCOMES[outcome].label}. The date is only kept for records.`
-            : outcome === 'handover'
-              ? (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance, and the monthly sheet shows "Handover to Reporting Manager" on that day.` : '')
-              : (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance. Status: ${OUTCOMES[outcome].label}.` : '')}
+            : dateOptional
+              ? `Not joining: removed from training attendance straight away (register, alerts, monthly sheet). Status: ${OUTCOMES[outcome].label}. The date is only kept for records.`
+              : outcome === 'handover'
+                ? (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance, and the monthly sheet shows "Handover to Reporting Manager" on that day.` : '')
+                : (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance. Status: ${OUTCOMES[outcome].label}.` : '')}
       </p>
       {missingRag.length > 0 && (
         <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800" role="alert">
@@ -790,10 +791,10 @@ export default function TraineesPage() {
   const [floor, setFloor] = useState(null); // trainer step: { items, undo }
   const [bulkRag, setBulkRag] = useState(null); // selected trainees for bulk RAG
   const [feedback, setFeedback] = useState({}); // trainee id → 'taken' | 'shared'
-  const loadFeedback = () => sb().from('trainee_feedback').select('trainee_id, status').then(({ data }) => setFeedback(Object.fromEntries((data || []).map((f) => [f.trainee_id, f.status])))).catch(() => {});
+  const loadFeedback = () => sb().from('trainee_feedback').select('trainee_id, status').then(({ data }) => setFeedback(Object.fromEntries((data || []).map((f) => [f.trainee_id, f.status])))).catch(() => { });
   useEffect(() => { loadFeedback(); }, [trainees]);
 
-  const stage = (t) => (t.deleted_at ? 'deleted' : t.status !== 'active' ? 'inactive' : traineeActiveOn(t, now.date) ? 'training'
+  const stage = (t) => (t.deleted_at ? 'deleted' : t.status !== 'active' ? 'inactive' : onRegister(t, now.date) ? 'training'
     : notJoining(t) ? 'done' : t.joining_date > now.date ? 'upcoming' : 'done');
   // Status filter: a group (In training, Ended…) or one Training Status value ("exit:resigned")
   const isAwaiting = (t) => !t.deleted_at && t.status === 'active' && sentToFloor(t);
@@ -801,17 +802,17 @@ export default function TraineesPage() {
     && !t.tcd_lwd && t.probable_handover_date && t.probable_handover_date < now.date;
   const inView = (t) => (show === 'all' ? !t.deleted_at
     : show === 'overdue' ? isOverdue(t)
-    : show === 'awaiting' ? isAwaiting(t)
-    : show === 'retraining' ? !t.deleted_at && t.status === 'active' && isRetraining(t)
-    : show.startsWith('exit:') ? !t.deleted_at && t.status === 'active' && t.exit_reason === show.slice(5)
-      : stage(t) === show);
+      : show === 'awaiting' ? isAwaiting(t)
+        : show === 'retraining' ? !t.deleted_at && t.status === 'active' && isRetraining(t)
+          : show.startsWith('exit:') ? !t.deleted_at && t.status === 'active' && t.exit_reason === show.slice(5)
+            : stage(t) === show);
   const filtered = trainees.filter((t) => inView(t)
     && (trainerFilter === 'all' || t.trainer_id === trainerFilter)
     && (dojFilter === 'all' || t.joining_date === dojFilter)
     && (batchFilter === 'all' || (batchFilter === 'none' ? !t.batch_id : t.batch_id === batchFilter))
     && ([t.name, t.employee_code, t.reporting_manager, t.track, t.official_email, t.personal_email, t.phone,
-      t.joining_date, t.joining_date && fmtMedium(t.joining_date), t.joining_date && t.joining_date.split('-').reverse().join('-'),
-      t.joining_date && t.joining_date.split('-').reverse().join('/')].some((v) => v?.toLowerCase().includes(q.trim().toLowerCase()))
+    t.joining_date, t.joining_date && fmtMedium(t.joining_date), t.joining_date && t.joining_date.split('-').reverse().join('-'),
+    t.joining_date && t.joining_date.split('-').reverse().join('/')].some((v) => v?.toLowerCase().includes(q.trim().toLowerCase()))
       // mobile: match digits only, so "98820 75833" or "9882075833" both work
       || (q.replace(/\D/g, '').length >= 3 && (t.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, '')))));
   const counts = trainees.reduce((m, t) => ({ ...m, [stage(t)]: (m[stage(t)] || 0) + 1 }), {});
@@ -1044,7 +1045,7 @@ export default function TraineesPage() {
                     <td className="text-xs">
                       {t.official_email ? <span className="text-slate-700">{t.official_email}</span>
                         : t.personal_email ? <span className="text-slate-500">{t.personal_email}<span className="ml-1 rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700">personal</span></span>
-                        : <span className="text-slate-300">—</span>}
+                          : <span className="text-slate-300">—</span>}
                       {t.phone && <div className="mt-0.5 font-medium text-slate-600">📞 {t.phone}</div>}
                     </td>
                     <td>{t._batch ? <span className="rounded-md bg-ink-50 px-2 py-0.5 text-xs font-bold text-ink-700">{t._batch.code}</span> : <span className="text-slate-300">—</span>}</td>
