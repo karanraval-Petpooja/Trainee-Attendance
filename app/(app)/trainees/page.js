@@ -7,7 +7,7 @@ import { Empty, ErrorText, Modal, PageHeader, PageLoader, Spinner } from '@/comp
 import { useTrainees, useTrainers } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
 import { addDays, fmtMedium } from '@/lib/dates';
-import { EXIT_LABELS, isRetraining, notJoining, notJoiningReason, openPeriod, periodsOf, sentToFloor, traineeActiveOn } from '@/lib/status';
+import { EXIT_LABELS, isRetraining, notJoining, notJoiningReason, onRegister, openPeriod, periodsOf, sentToFloor, traineeActiveOn } from '@/lib/status';
 import { parseTraineeRows } from '@/lib/parseTrainees';
 import DossierImport from '@/components/trainees/DossierImport';
 import RagModal, { canEditRag, RagChip } from '@/components/trainees/RagModal';
