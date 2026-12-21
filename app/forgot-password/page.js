@@ -30,7 +30,14 @@ export default function ForgotPasswordPage() {
     }
     const { error: err } = await sb().auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/reset-password` });
     setLoading(false);
-    if (err) { setError(/rate|seconds/i.test(err.message) ? 'A reset link was sent a moment ago. Please wait a minute and check your inbox (and Spam).' : err.message); return; }
+    if (err) {
+      // 429 = Supabase's email sending limit for the whole app has been reached (not this user's fault)
+      const limited = err.status === 429 || /rate limit|too many|seconds/i.test(err.message);
+      setError(limited
+        ? `Reset emails are temporarily paused because too many were sent in the last hour. Please try again later, or contact ${CONTACT} to reset your password.`
+        : err.message);
+      return;
+    }
     setSent(true);
   };
 
