@@ -5,6 +5,8 @@ import { sb } from '@/lib/supabase';
 import AuthFrame from '@/components/AuthFrame';
 import { ErrorText, Spinner } from '@/components/ui';
 
+const CONTACT = 'Durgesh Shukla';
+
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
@@ -15,9 +17,20 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setLoading(true);
     setError('');
-    const { error: err } = await sb().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/reset-password` });
+    const address = email.trim().toLowerCase();
+    // Only people who have an account in the app get a reset link
+    try {
+      const res = await fetch('/api/auth/check-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: address }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setLoading(false); setError(j.error || 'Could not check this email. Try again.'); return; }
+      if (!j.exists) { setLoading(false); setError(`This email is not registered in Trainer Attendance. Please contact ${CONTACT} to get access.`); return; }
+      if (!j.active) { setLoading(false); setError(`This account is not active. Please contact ${CONTACT}.`); return; }
+    } catch {
+      setLoading(false); setError('Could not check this email. Check your internet and try again.'); return;
+    }
+    const { error: err } = await sb().auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/reset-password` });
     setLoading(false);
-    if (err) { setError(err.message); return; }
+    if (err) { setError(/rate|seconds/i.test(err.message) ? 'A reset link was sent a moment ago. Please wait a minute and check your inbox (and Spam).' : err.message); return; }
     setSent(true);
   };
 
@@ -25,7 +38,11 @@ export default function ForgotPasswordPage() {
     <AuthFrame>
       <h1 className="text-3xl font-bold tracking-tight">Reset your password</h1>
       {sent ? (
-        <p className="mt-4 text-sm text-slate-600">If an account exists for <b>{email}</b>, a reset link is on its way. Open it on this device to choose a new password.</p>
+        <div className="mt-4 space-y-3 text-sm text-slate-600">
+          <p>A reset link has been sent to <b>{email.trim()}</b>. Open it on this device to choose a new password.</p>
+          <p className="text-xs text-slate-500">Not in your inbox? Check Spam. The link works once and expires after about an hour.</p>
+          <button type="button" className="text-sm font-semibold text-ink-700 hover:underline" onClick={() => setSent(false)}>Send again</button>
+        </div>
       ) : (
         <form onSubmit={submit} className="mt-6 space-y-4">
           <p className="text-sm text-slate-500">Enter your work email and we’ll send you a reset link. You can also ask your manager to reset it.</p>
