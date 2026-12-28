@@ -63,7 +63,6 @@ const MANAGER_GROUPS = [
     id: 'attendance', title: 'Attendance', items: [
       { href: '/attendance', label: 'Attendance Register', icon: CheckCircle2 },
       { href: '/timeline', label: 'Date-wise Calendar', icon: CalendarRange },
-      { href: '/lms-export', label: 'Export to LMS', icon: FileSpreadsheet },
     ]
   },
   {
