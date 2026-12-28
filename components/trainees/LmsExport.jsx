@@ -57,7 +57,7 @@ export default function LmsExport({ items, selectedOnly, onClose }) {
       data.addRow(HEADERS);
       ready.forEach((t) => {
         const [first, last] = splitName(t.name);
-        data.addRow([t.employee_code || '', emailOf(t), first, last, t.phone || '', t.department || '', t.designation || '', role.trim(), '', t.joining_date || '']);
+        data.addRow([t.employee_code || '', emailOf(t), first, last, t.phone || '', t.department || '', t.designation || '', role.trim(), '', '']);   // Joining Date left blank (optional in the LMS)
       });
       data.getRow(1).font = { bold: true };
       data.columns.forEach((c, i) => { c.width = [14, 32, 16, 20, 16, 22, 24, 12, 20, 13][i]; c.numFmt = '@'; });
@@ -106,7 +106,7 @@ export default function LmsExport({ items, selectedOnly, onClose }) {
           {[...noEmail.map((t) => `${t.name} · no work email`), ...dup.map((t) => `${t.name} · ${emailOf(t)} used twice`)].map((x) => <div key={x}>{x}</div>)}
         </div>
       )}
-      <p className="mt-3 text-xs text-slate-400">First Name = first word of the name, Last Name = the rest. Joining Date = DOJ (YYYY-MM-DD). Manages Departments is left blank. Nothing in the app is changed.</p>
+      <p className="mt-3 text-xs text-slate-400">First Name = first word of the name, Last Name = the rest. Joining Date and Manages Departments are left blank. Nothing in the app is changed.</p>
     </Modal>
   );
 }
