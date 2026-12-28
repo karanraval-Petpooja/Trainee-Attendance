@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, ArrowRightLeft, CheckCheck, ClipboardPaste, Flag, FileUp, Layers, Repeat, Undo2, Pencil, Plus, RotateCcw, Search, Trash2, UserCheck, UserX, X } from 'lucide-react';
+import { ArrowRight, ArrowRightLeft, CheckCheck, ClipboardPaste, Download, Flag, FileUp, Layers, Repeat, Undo2, Pencil, Plus, RotateCcw, Search, Trash2, UserCheck, UserX, X } from 'lucide-react';
 import { useApp } from '@/components/AppShell';
 import { Empty, ErrorText, Modal, PageHeader, PageLoader, Spinner } from '@/components/ui';
 import { useTrainees, useTrainers } from '@/lib/hooks';
@@ -13,6 +13,7 @@ import DossierImport from '@/components/trainees/DossierImport';
 import RagModal, { canEditRag, RagChip } from '@/components/trainees/RagModal';
 import BulkRagModal from '@/components/trainees/BulkRagModal';
 import PeriodEditor from '@/components/trainees/PeriodEditor';
+import LmsExport from '@/components/trainees/LmsExport';
 import NhtFeedbackShare from '@/components/NhtFeedbackShare';
 import { FEEDBACK_FORMS } from '@/lib/feedbackForms';
 import '@/lib/status';
@@ -790,6 +791,7 @@ export default function TraineesPage() {
   const [handover, setHandover] = useState(null); // { items, mode }
   const [floor, setFloor] = useState(null); // trainer step: { items, undo }
   const [bulkRag, setBulkRag] = useState(null); // selected trainees for bulk RAG
+  const [lmsExport, setLmsExport] = useState(false);
   const [feedback, setFeedback] = useState({}); // trainee id → 'taken' | 'shared'
   const loadFeedback = () => sb().from('trainee_feedback').select('trainee_id, status').then(({ data }) => setFeedback(Object.fromEntries((data || []).map((f) => [f.trainee_id, f.status])))).catch(() => { });
   useEffect(() => { loadFeedback(); }, [trainees]);
@@ -877,6 +879,7 @@ export default function TraineesPage() {
             {isManager && <button data-tour="upload-dossier" className="btn-secondary" onClick={() => setDossier(true)}><FileUp size={16} />Upload Dossier sheet</button>}
             <button className="btn-secondary" onClick={() => setNewBatch(true)}><Layers size={16} />New Batch</button>
             <button className="btn-secondary" onClick={() => setBulk(true)}><ClipboardPaste size={16} />Paste from Excel</button>
+            <button className="btn-secondary" onClick={() => setLmsExport(true)} title="Download the trainees shown (or ticked) in the LMS user-import format"><Download size={16} />Export to LMS</button>
             <button className="btn-primary" onClick={() => setForm(blank)}><Plus size={16} />Add Trainee</button>
           </>
         )} />
@@ -1127,6 +1130,7 @@ export default function TraineesPage() {
         <BulkDelete items={confirmDelete} onClose={() => setConfirmDelete(null)}
           onDone={(msg) => { if (msg) showToast(msg); clearSelection(); reload(); }} />
       )}
+      {lmsExport && <LmsExport items={selected.size ? selectedRows : filtered} selectedOnly={selected.size > 0} onClose={() => setLmsExport(false)} />}
       {permanent && <PermanentDelete items={permanent} onClose={() => setPermanent(null)} onDone={(m) => { showToast(m); clearSelection(); reload(); }} />}
       {/* last, so it opens on top of the handover dialog */}
       {ragFor && <RagModal trainee={ragFor} onClose={() => setRagFor(null)} onSaved={(saved) => { ragFor._after?.(saved); reload(); }} />}

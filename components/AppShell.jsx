@@ -40,7 +40,6 @@ const TRAINER_GROUPS = [
   {
     id: 'data', title: 'Data & Setup', items: [
       { href: '/trainees', label: 'My Trainees & Batches', icon: GraduationCap },
-      { href: '/lms-export', label: 'Export to LMS', icon: FileSpreadsheet },
     ]
   },
   {
@@ -71,7 +70,6 @@ const MANAGER_GROUPS = [
       { href: '/trainees', label: 'Trainees & Batches', icon: GraduationCap },
       { href: '/trainers', label: 'Trainers', icon: Users },
       { href: '/contacts', label: 'Contact Details', icon: Contact },
-      { href: '/lms-export', label: 'Export to LMS', icon: FileSpreadsheet },
       { href: '/settings', label: 'Settings', icon: Settings },
     ]
   },
