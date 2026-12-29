@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -13,7 +13,7 @@ import NotificationBell from './NotificationBell';
 import { InstallButton, IosInstallTip } from './PwaSetup';
 import UpdatePrompt from './UpdatePrompt';
 import WhatsNew from './WhatsNew';
-import RoleSwitch from './RoleSwitch';
+import ViewSwitch from './ViewSwitch';
 import { ErrorText, PageLoader } from './ui';
 
 const Ctx = createContext(null);
@@ -94,7 +94,17 @@ const MANAGER_ONLY = ['/trainers', '/settings', '/contacts'];
 export default function AppShell({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [profile, setProfile] = useState(null);
+  const [realProfile, setProfile] = useState(null);
+  // A manager who also trains can look at the app as a trainer (same login). Remembered on this device.
+  const [viewAs, setViewAsState] = useState('manager');
+  useEffect(() => { try { if (window.localStorage.getItem('ta_view_as') === 'trainer') setViewAsState('trainer'); } catch { /* ignore */ } }, []);
+  const setViewAs = useCallback((v) => {
+    try { window.localStorage.setItem('ta_view_as', v); } catch { /* ignore */ }
+    setViewAsState(v);
+    router.push('/dashboard');
+  }, [router]); // eslint-disable-line react-hooks/exhaustive-deps
+  const profile = useMemo(() => (realProfile && realProfile.role === 'manager' && realProfile.also_trainer && viewAs === 'trainer'
+    ? { ...realProfile, role: 'trainer' } : realProfile), [realProfile, viewAs]);
   const [settings, setSettings] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [now, setNow] = useState(null);
@@ -238,7 +248,7 @@ export default function AppShell({ children }) {
   if (!profile || !settings || !now) return <PageLoader label="Opening your register" />;
 
   const value = {
-    profile, settings, now, tz: settings.timezone, notifications, unread,
+    profile, realProfile, viewAs, setViewAs, settings, now, tz: settings.timezone, notifications, unread,
     showToast, reloadSettings, markRead, markAllRead,
     reloadNotifications: () => reloadNotifications(profile.id),
   };
@@ -307,7 +317,7 @@ export default function AppShell({ children }) {
               <div className="truncate font-display text-base font-bold text-ink-900">{title}</div>
               <div className="hidden items-center gap-1.5 text-xs text-slate-500 sm:flex"><CalendarDays size={12} />{fmtLong(now.date)}</div>
             </div>
-            <RoleSwitch />
+            <ViewSwitch />
             <InstallButton />
             <Link data-tour="nht-feedback" href="/feedback" title="Feedback forms: NHT, Sales, Upskill, OJT / PIP"
               className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${pathname === '/feedback' ? 'border-ink-800 bg-ink-800 text-white' : 'border-slate-200 bg-white text-ink-800 hover:border-slate-300 hover:bg-slate-50'}`}>
