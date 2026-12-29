@@ -13,6 +13,7 @@ import NotificationBell from './NotificationBell';
 import { InstallButton, IosInstallTip } from './PwaSetup';
 import UpdatePrompt from './UpdatePrompt';
 import WhatsNew from './WhatsNew';
+import RoleSwitch from './RoleSwitch';
 import { ErrorText, PageLoader } from './ui';
 
 const Ctx = createContext(null);
@@ -306,6 +307,7 @@ export default function AppShell({ children }) {
               <div className="truncate font-display text-base font-bold text-ink-900">{title}</div>
               <div className="hidden items-center gap-1.5 text-xs text-slate-500 sm:flex"><CalendarDays size={12} />{fmtLong(now.date)}</div>
             </div>
+            <RoleSwitch />
             <InstallButton />
             <Link data-tour="nht-feedback" href="/feedback" title="Feedback forms: NHT, Sales, Upskill, OJT / PIP"
               className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${pathname === '/feedback' ? 'border-ink-800 bg-ink-800 text-white' : 'border-slate-200 bg-white text-ink-800 hover:border-slate-300 hover:bg-slate-50'}`}>
