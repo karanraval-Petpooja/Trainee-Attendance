@@ -5,7 +5,7 @@ import { ArrowRight, ArrowRightLeft, CheckCheck, ClipboardPaste, Download, Flag,
 import { useApp } from '@/components/AppShell';
 import { Empty, ErrorText, Modal, PageHeader, PageLoader, Spinner } from '@/components/ui';
 import { useTrainees, useTrainers } from '@/lib/hooks';
-import { sb } from '@/lib/supabase';
+import { authFetch, sb } from '@/lib/supabase';
 import { addDays, fmtMedium } from '@/lib/dates';
 import { EXIT_LABELS, isRetraining, notJoining, notJoiningReason, onRegister, openPeriod, periodsOf, sentToFloor, traineeActiveOn } from '@/lib/status';
 import { parseTraineeRows } from '@/lib/parseTrainees';
@@ -338,45 +338,48 @@ function TraineeForm({ initial, trainers, isManager, onClose, onSaved, batches, 
 
 /** Manager only: hand over to reporting manager, or bring back for training. Works for one or many trainees. */
 // Step 1 of the handover (trainer): training complete, trainees sent to the floor. Not final; the manager confirms.
+// Feedback is MANDATORY: every trainee must have submitted the feedback form (it shows in the Feedback Report)
+// before the trainer can confirm. Managers are not blocked.
 function SentToFloorModal({ items, undo, onClose, onDone }) {
-  const { now } = useApp();
+  const { now, profile, settings, showToast } = useApp();
+  const isManager = profile.role === 'manager';
+  const required = settings?.feedback_required !== false && !isManager;
   const [date, setDate] = useState(now.date);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [step, setStep] = useState('mark'); // mark → feedback (asked) → share (form shown)
-  const [doneMsg, setDoneMsg] = useState('');
+  const [step, setStep] = useState('mark'); // mark → share (form shown)
   const [formId, setFormId] = useState('nht');
+  const [done, setDone] = useState(null);     // trainee id → submitted?
+  const [checking, setChecking] = useState(false);
+
+  const check = async (refresh) => {
+    setChecking(true);
+    if (refresh) { try { await authFetch('/api/feedback-run', { method: 'POST' }); } catch { /* reading the sheet is optional */ } }
+    const { data, error: e } = await sb().rpc('feedback_status_of', { p_trainees: items.map((t) => t.id) });
+    setChecking(false);
+    if (e) { setDone({}); return; }
+    setDone(Object.fromEntries((data || []).map((r) => [r.trainee_id, r.done])));
+    if (refresh) showToast('Feedback checked again.');
+  };
+  useEffect(() => { if (!undo) check(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const pending = done ? items.filter((t) => !done[t.id]) : [];
+  const blocked = required && !undo && (done === null || pending.length > 0);
+
   const run = async () => {
+    if (blocked) return;
     setBusy(true); setError('');
     const { data, error: e } = await sb().rpc('trainer_mark_handover', { p_trainees: items.map((t) => t.id), p_date: undo ? null : date, p_undo: Boolean(undo) });
     setBusy(false);
-    if (e) { setError(e.message); return; }
+    if (e) { setError(e.message.replace(/^.*?Feedback pending:/, 'Feedback pending:')); return; }
     if (undo) { onDone(`${data} trainee${data === 1 ? '' : 's'} back on your register.`); return; }
-    setDoneMsg(`${data} trainee${data === 1 ? '' : 's'} marked as sent to the floor. Your manager will confirm the final handover.`);
-    setStep('feedback'); // training complete → ask about the feedback form
+    try { await sb().rpc('set_trainee_feedback', { p_trainees: items.map((t) => t.id), p_status: 'taken' }); } catch { /* optional */ }
+    onDone(`${data} trainee${data === 1 ? '' : 's'} marked as sent to the floor. Your manager will confirm the final handover.`);
   };
 
-  // the answer is saved for the manager (feedback taken / form shared)
-  const answer = async (status) => {
-    try { await sb().rpc('set_trainee_feedback', { p_trainees: items.map((t) => t.id), p_status: status }); } catch { /* still close */ }
-    onDone(doneMsg);
-  };
-  if (step === 'feedback') {
-    return (
-      <Modal title="Training complete ✓" onClose={() => onDone(doneMsg)}
-        footer={<><button className="btn-secondary" onClick={() => setStep('share')}>Not yet, share the form now</button><button className="btn-primary" onClick={() => answer('taken')}>Yes, feedback taken</button></>}>
-        <div className="text-center">
-          <div className="text-4xl">📝</div>
-          <h3 className="mt-2 text-lg font-bold text-ink-900">Did you take the feedback from the trainees?</h3>
-          <p className="mt-1 text-sm text-slate-500">Every trainee should fill the feedback form before leaving training.</p>
-        </div>
-      </Modal>
-    );
-  }
   if (step === 'share') {
     return (
-      <Modal title="Share the feedback form" onClose={() => onDone(doneMsg)} wide
-        footer={<button className="btn-primary" onClick={() => answer('shared')}>Done</button>}>
+      <Modal title="Share the feedback form" onClose={() => setStep('mark')} wide
+        footer={<button className="btn-primary" onClick={() => { setStep('mark'); check(true); }}>Done, check again</button>}>
         <div className="mb-3 flex flex-wrap gap-2">
           {FEEDBACK_FORMS.map((f) => (
             <button key={f.id} type="button" onClick={() => setFormId(f.id)}
@@ -384,16 +387,31 @@ function SentToFloorModal({ items, undo, onClose, onDone }) {
           ))}
         </div>
         <NhtFeedbackShare key={formId} compact formId={formId} />
-        <p className="mt-3 text-xs text-slate-500">Show the QR on screen so everyone scans it, or send the link to the batch.</p>
+        <p className="mt-3 text-xs text-slate-500">Show the QR on screen so everyone scans it, or send the link to the batch. When they have submitted, press “Done, check again”.</p>
       </Modal>
     );
   }
   return (
     <Modal title={undo ? 'Undo “sent to floor”' : 'Training complete: sent to floor'} onClose={onClose}
-      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={run} disabled={busy}>{busy && <Spinner size={16} />}{undo ? 'Undo' : 'Confirm'}</button></>}>
+      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={run} disabled={busy || blocked}>{busy && <Spinner size={16} />}{undo ? 'Undo' : 'Confirm'}</button></>}>
       <p className="text-sm text-slate-600">{items.length === 1 ? <b>{items[0].name}</b> : <b>{items.length} trainees</b>}</p>
       {!undo && (
         <>
+          <div className={`mt-4 rounded-xl border px-3.5 py-3 text-sm ${done === null ? 'border-slate-200 bg-slate-50 text-slate-600' : pending.length ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+            {done === null ? <span className="flex items-center gap-2"><Spinner size={14} />Checking feedback…</span>
+              : pending.length === 0 ? <b>✓ Feedback submitted by {items.length === 1 ? 'this trainee' : `all ${items.length} trainees`}</b>
+                : (
+                  <>
+                    <div className="font-semibold">{required ? 'Feedback is required before Training complete' : 'Feedback not submitted yet'}</div>
+                    <div className="mt-1 text-xs">Pending ({pending.length}): {pending.map((t) => t.name).join(', ')}</div>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button type="button" className="btn-primary btn-sm" onClick={() => setStep('share')}>Share feedback form</button>
+                      <button type="button" className="btn-secondary btn-sm" onClick={() => check(true)} disabled={checking}>{checking && <Spinner size={14} />}Check again</button>
+                    </div>
+                    <p className="mt-2 text-[11px] text-amber-800">Filled it but still pending? The name / email in the form may not match. Ask your manager to link it in the Feedback Report.</p>
+                  </>
+                )}
+          </div>
           <label className="label mt-4" htmlFor="stf-date">Sent to the floor on</label>
           <input id="stf-date" type="date" className="input" max={now.date} value={date} onChange={(e) => setDate(e.target.value)} />
           <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-500">
@@ -410,7 +428,22 @@ function SentToFloorModal({ items, undo, onClose, onDone }) {
 }
 
 function HandoverModal({ items: initialItems, mode, onClose, onDone, onSetRag, trainers = [], batches = [] }) {
-  const { now } = useApp();
+  const { now, settings, showToast } = useApp();
+  // Feedback check for a HANDOVER (also when the trainer never marked Training complete)
+  const feedbackRequired = settings?.feedback_required !== false;
+  const [fbDone, setFbDone] = useState(null);   // trainee id → submitted?
+  const [fbChecking, setFbChecking] = useState(false);
+  const [fbShare, setFbShare] = useState(false);
+  const [fbForm, setFbForm] = useState('nht');
+  const checkFeedback = async (refresh) => {
+    setFbChecking(true);
+    if (refresh) { try { await authFetch('/api/feedback-run', { method: 'POST' }); } catch { /* optional */ } }
+    const { data, error: e } = await sb().rpc('feedback_status_of', { p_trainees: initialItems.map((t) => t.id) });
+    setFbChecking(false);
+    setFbDone(e ? {} : Object.fromEntries((data || []).map((x) => [x.trainee_id, x.done])));
+    if (refresh) showToast('Feedback checked again.');
+  };
+  useEffect(() => { if (mode === 'handover' && feedbackRequired) checkFeedback(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Retraining: failed → new training period (optionally with another trainer / batch)
   const [retrainFrom, setRetrainFrom] = useState(addDays(now.date, 1));
   const [retrainTrainer, setRetrainTrainer] = useState('');
@@ -440,12 +473,20 @@ function HandoverModal({ items: initialItems, mode, onClose, onDone, onSetRag, t
   const firstFail = items.filter((t) => !failedBefore(t));
   const secondFail = items.filter((t) => failedBefore(t));
 
+  const fbPending = isHandover && outcome === 'handover' && feedbackRequired && fbDone ? items.filter((t) => !fbDone[t.id]) : [];
+  // Handover only after the trainer marked "Training complete" (which itself needs the feedback)
+  const needsComplete = settings?.handover_needs_training_complete !== false;
+  const notComplete = isHandover && outcome === 'handover' && needsComplete
+    ? items.filter((t) => { const ps = periodsOf(t); const start = ps[ps.length - 1].start; return !ps[ps.length - 1].end && !(t.trainer_handover_date && t.trainer_handover_date >= start); })
+    : [];
+  const fbBlocked = notComplete.length > 0;
   const missingRag = isHandover && outcome === 'handover' ? items.filter((t) => !t.rag && !periodsOf(t)[periodsOf(t).length - 1].end) : [];
   const setRagFor = (t) => onSetRag(t, (saved) => setItems((list) => list.map((x) => (x.id === t.id ? { ...x, ...saved } : x))));
 
   const run = async () => {
     if (!date && !(isHandover && dateOptional)) { setError('Choose a date.'); return; }
     if (missingRag.length) { setError(''); return; }
+    if (fbBlocked) { setError(''); return; }
     setWorking(true);
     setError('');
     let done = 0;
@@ -513,7 +554,7 @@ function HandoverModal({ items: initialItems, mode, onClose, onDone, onSetRag, t
 
   return (
     <Modal title={isHandover ? 'Training status: handover or end training' : 'Bring back for training'} onClose={onClose}
-      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className={outcome === 'handover' || !isHandover ? 'btn-primary' : 'btn-danger'} onClick={run} disabled={working || missingRag.length > 0}>{working && <Spinner size={16} />}{isHandover ? OUTCOMES[outcome].button : 'Bring back'}</button></>}>
+      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className={outcome === 'handover' || !isHandover ? 'btn-primary' : 'btn-danger'} onClick={run} disabled={working || missingRag.length > 0 || fbBlocked}>{working && <Spinner size={16} />}{isHandover ? OUTCOMES[outcome].button : 'Bring back'}</button></>}>
       <p className="text-sm text-slate-600">{single ? <b>{single.name}</b> : <b>{items.length} trainees</b>}</p>
       {isHandover && (
         <fieldset className="mt-4">
@@ -541,6 +582,41 @@ function HandoverModal({ items: initialItems, mode, onClose, onDone, onSetRag, t
                 ? (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance, and the monthly sheet shows "Handover to Reporting Manager" on that day.` : '')
                 : (date ? `They stay on the register up to ${fmtMedium(date)}. From ${fmtMedium(addDays(date, 1))} they disappear from attendance. Status: ${OUTCOMES[outcome].label}.` : '')}
       </p>
+      {notComplete.length > 0 && (
+        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800" role="alert">
+          <div className="font-semibold">Waiting for the trainer to mark “Training complete”</div>
+          <p className="mt-0.5 text-xs">Handover is possible only after the trainer marks Training complete (which needs the trainee’s feedback). Not marked yet: {notComplete.map((t) => t.name).join(', ')}.</p>
+          <p className="mt-1 text-xs">The trainer is reminded automatically. To hand over the others now, close this, deselect these trainees and press Handover again.</p>
+        </div>
+      )}
+      {isHandover && outcome === 'handover' && feedbackRequired && notComplete.length === 0 && (
+        <div className={`mt-4 rounded-xl border px-3.5 py-3 text-sm ${fbDone === null ? 'border-slate-200 bg-slate-50 text-slate-600' : fbPending.length ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+          {fbDone === null ? <span className="flex items-center gap-2"><Spinner size={14} />Checking feedback…</span>
+            : fbPending.length === 0 ? <b>✓ Feedback submitted by {items.length === 1 ? 'this trainee' : `all ${items.length} trainees`}</b>
+              : (
+                <>
+                  <div className="font-semibold">Feedback not submitted ({fbPending.length}): {fbPending.map((t) => t.name).join(', ')}</div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <button type="button" className="btn-primary btn-sm" onClick={() => setFbShare(true)}>Share feedback form</button>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => checkFeedback(true)} disabled={fbChecking}>{fbChecking && <Spinner size={14} />}Check again</button>
+                  </div>
+                  <p className="mt-2 text-xs text-amber-800">You can still confirm the handover. The trainer is reminded automatically every day until the feedback is filled.</p>
+                </>
+              )}
+          {fbShare && (
+            <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="mb-2 flex flex-wrap gap-2">
+                {FEEDBACK_FORMS.map((f) => (
+                  <button key={f.id} type="button" onClick={() => setFbForm(f.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${fbForm === f.id ? 'border-ink-800 bg-ink-800 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>{f.label}</button>
+                ))}
+              </div>
+              <NhtFeedbackShare key={fbForm} compact formId={fbForm} />
+              <button type="button" className="btn-secondary btn-sm mt-2" onClick={() => { setFbShare(false); checkFeedback(true); }}>Done, check again</button>
+            </div>
+          )}
+        </div>
+      )}
       {missingRag.length > 0 && (
         <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800" role="alert">
           <div className="font-semibold">Mark RAG before handover</div>
@@ -764,7 +840,10 @@ function BulkDelete({ items, onClose, onDone }) {
 export default function TraineesPage() {
   const { profile, now, showToast } = useApp();
   const isManager = profile.role === 'manager';
-  const { trainees, batches, loading, reload } = useTrainees(isManager ? { includeInactive: true, includeDeleted: true } : { includeInactive: true, includeDeleted: true, trainerId: profile.id });
+  // trainers given "all trainees" access (Trainers page switch) can SEE every batch; they still change only their own trainees
+  const canSeeAll = isManager || !!profile.report_access;
+  const mine = (t) => isManager || t.trainer_id === profile.id;
+  const { trainees, batches, loading, reload } = useTrainees(canSeeAll ? { includeInactive: true, includeDeleted: true } : { includeInactive: true, includeDeleted: true, trainerId: profile.id });
   const { trainers } = useTrainers();
   const [switchItems, setSwitchItems] = useState(null); // { items, title }
   const [newBatch, setNewBatch] = useState(false);
@@ -781,7 +860,7 @@ export default function TraineesPage() {
   const [q, setQ] = useState('');
   const [show, setShow] = useState('training');
   useEffect(() => { const v = new URLSearchParams(window.location.search).get('show'); if (v) setShow(v); }, []); // e.g. ?show=awaiting
-  const [trainerFilter, setTrainerFilter] = useState('all');
+  const [trainerFilter, setTrainerFilter] = useState(() => (profile.role !== 'manager' && profile.report_access ? profile.id : 'all'));
   const [permanent, setPermanent] = useState(null);
   const [dojFilter, setDojFilter] = useState('all');
   const [form, setForm] = useState(null);
@@ -827,7 +906,7 @@ export default function TraineesPage() {
     showToast(next === 'inactive' ? 'Trainee removed from attendance.' : 'Trainee restored.');
     reload();
   };
-  const visibleIds = filtered.map((t) => t.id);
+  const visibleIds = filtered.filter(mine).map((t) => t.id);
   const selectedRows = trainees.filter((t) => selected.has(t.id));
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const toggleOne = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -980,7 +1059,7 @@ export default function TraineesPage() {
               return <option key={b.id} value={b.id}>{b.code}{b.status === 'closed' ? ' (closed)' : ''} ({n})</option>;
             })}
         </select>
-        {isManager && (
+        {canSeeAll && (
           <select className="input sm:w-52" value={trainerFilter} onChange={(e) => setTrainerFilter(e.target.value)} aria-label="Trainer">
             <option value="all">All trainers</option>
             {trainers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -1039,7 +1118,7 @@ export default function TraineesPage() {
               <tbody>
                 {filtered.map((t) => (
                   <tr key={t.id} className={`${t.status !== 'active' ? 'opacity-60' : ''} ${selected.has(t.id) ? 'bg-ink-50' : ''}`}>
-                    <td><input type="checkbox" className="h-4 w-4 accent-ink-800" checked={selected.has(t.id)} onChange={() => toggleOne(t.id)} aria-label={`Select ${t.name}`} /></td>
+                    <td><input type="checkbox" className="h-4 w-4 accent-ink-800 disabled:opacity-30" checked={selected.has(t.id)} onChange={() => toggleOne(t.id)} disabled={!mine(t)} title={mine(t) ? undefined : 'Another trainer’s trainee (view only)'} aria-label={`Select ${t.name}`} /></td>
                     <td className="text-slate-600">{t.employee_code || '—'}</td>
                     <td>
                       <Link href={`/timeline?trainee=${t.id}`} className="font-semibold text-slate-800 hover:underline">{t.name}</Link>
@@ -1088,7 +1167,7 @@ export default function TraineesPage() {
                         {isManager && (openPeriod(t) && !notJoiningReason(t.exit_reason)
                           ? <button data-tour="handover" className="btn-ghost btn-sm" onClick={() => setHandover({ items: [t], mode: 'handover' })} title="Handover or another training status"><ArrowRightLeft size={14} />Handover</button>
                           : <button className="btn-ghost btn-sm" onClick={() => setHandover({ items: [t], mode: 'return' })} title="Bring back for training"><RotateCcw size={14} />Bring back</button>)}
-                        {!isManager && !t.exit_reason && traineeActiveOn(t, now.date) && (sentToFloor(t)
+                        {!isManager && mine(t) && !t.exit_reason && traineeActiveOn(t, now.date) && (sentToFloor(t)
                           ? <button className="btn-ghost btn-sm" onClick={() => setFloor({ items: [t], undo: true })} title="Undo sent to floor"><Undo2 size={14} />Undo</button>
                           : <button data-tour="training-complete" className="btn-ghost btn-sm text-emerald-700" onClick={() => setFloor({ items: [t] })} title="Training complete: sent to floor"><CheckCheck size={14} />Training complete</button>)}
                         {isManager && <button className="btn-ghost btn-sm" onClick={() => setForm({ ...t, tcd_lwd: t.tcd_lwd || '', exit_reason: t.exit_reason || '' })} aria-label={`Edit ${t.name}`}><Pencil size={14} /></button>}

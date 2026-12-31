@@ -12,10 +12,13 @@ import { EXIT_LABELS, scopeTo } from '@/lib/status';
 export default function TimelinePage() {
   const { profile } = useApp();
   const isManager = profile.role === 'manager';
-  const { trainees, loading } = useTrainees(isManager ? { includeInactive: true } : { trainerId: profile.id, includeInactive: true });
+  // trainers with "all trainees" access can view every trainer's calendar (marking stays limited to their own)
+  const canSeeAll = isManager || !!profile.report_access;
+  const { trainees, loading } = useTrainees(canSeeAll ? { includeInactive: true } : { trainerId: profile.id, includeInactive: true });
   const { trainers } = useTrainers();
   const trainerNames = useMemo(() => Object.fromEntries(trainers.map((t) => [t.id, t.name])), [trainers]);
-  const [trainerId, setTrainerId] = useState('all');
+  const [trainerId, setTrainerId] = useState(() => (profile.role !== 'manager' && profile.report_access ? profile.id : 'all'));
+  const canEdit = isManager || trainerId === profile.id || !profile.report_access;
   const [view, setView] = useState('summary'); // summary | grid | <traineeId>
   const [gridDate, setGridDate] = useState(null);
 
@@ -46,7 +49,7 @@ export default function TimelinePage() {
         subtitle={trainee ? `${trainee.name} · DOJ ${fmtMedium(trainee.joining_date)} · ${trainee.tcd_lwd ? `TCD/LWD ${fmtMedium(trainee.tcd_lwd)}` : EXIT_LABELS[trainee.exit_reason || '']}` : view === 'grid' ? 'Every trainee, date by date' : 'Your batch, date by date'}
         actions={(
           <div className="flex flex-wrap gap-2">
-            {isManager && (
+            {canSeeAll && (
               <select className="input w-auto" value={trainerId} onChange={(e) => { setTrainerId(e.target.value); if (!['summary', 'grid'].includes(view)) choose('summary'); }} aria-label="Trainer">
                 <option value="all">All trainers</option>
                 {trainers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -69,10 +72,10 @@ export default function TimelinePage() {
         )}
       />
 
-      {view === 'summary' && <MonthCalendar key={`sum-${trainerId}-${batchId}`} trainees={activePool} editable trainerNames={isManager ? trainerNames : undefined} />}
+      {view === 'summary' && <MonthCalendar key={`sum-${trainerId}-${batchId}`} trainees={activePool} editable={canEdit} trainerNames={canSeeAll ? trainerNames : undefined} />}
       {view === 'grid' && (
         <>
-          <TeamGrid key={`grid-${trainerId}-${batchId}`} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onOpenDate={(k, reload) => setGridDate({ k, reload })} />
+          <TeamGrid key={`grid-${trainerId}-${batchId}`} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onOpenDate={(k, reload) => { if (canEdit) setGridDate({ k, reload }); }} />
           {gridDate && <RegisterModal date={gridDate.k} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onClose={() => setGridDate(null)} onSaved={gridDate.reload} />}
         </>
       )}
