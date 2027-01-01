@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, Search } from 'lucide-react';
 import { sb } from '@/lib/supabase';
 import { addDays, fmtClock, fmtLong, fmtMedium, fmtTime } from '@/lib/dates';
-import { EXIT_LABELS, MARK_OPTIONS, notJoining, notJoiningReason, onRegister, outOfScope, pastDeadline, periodsOf, sentToFloor, STATUS, traineeActiveOn, trainerOn, weekOffReason } from '@/lib/status';
+import { EXIT_LABELS, MARK_OPTIONS, notJoining, notJoiningReason, outOfScope, periodsOf, STATUS, traineeActiveOn, trainerOn, weekOffReason } from '@/lib/status';
 import { useApp } from './AppShell';
 import { ErrorText, Modal, PageLoader, Spinner } from './ui';
 
@@ -30,7 +30,7 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
   const wo = weekOffReason(date, settings);
   const future = date > now.date;
   const lockBefore = addDays(now.date, -settings.edit_window_days);
-  const late = date < now.date || pastDeadline(now, settings);
+  const late = date < now.date || now.time > settings.attendance_deadline;
 
   const idKey = trainees.map((t) => t.id).join(',');
   const load = useCallback(async () => {
@@ -55,7 +55,7 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
     // In training that day, or already has an entry that day (kept visible to fix it) — except "not joining"
     // statuses (Resigned, Offer Revoked, Drop Out…): they never appear, even with an old entry.
     trainees.forEach((t) => {
-      if (!outOfScope(t, date) && (onRegister(t, date) || (records[t.id] && !notJoining(t)))) act.push(t);
+      if (!outOfScope(t, date) && (traineeActiveOn(t, date) || (records[t.id] && !notJoining(t)))) act.push(t);
       else { out += 1; outs.push(t); }
     });
     // why each one is not on the register this day (most relevant first)
@@ -64,7 +64,6 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
       const first = ps[0]?.start || t.joining_date;
       if (outOfScope(t, date)) return { rank: 3, label: `With ${trainerNames?.[trainerOn(t, date)] || 'another trainer'}`, tone: 'bg-slate-100 text-slate-700' };
       if (t.status !== 'active') return { rank: 4, label: 'Removed from attendance', tone: 'bg-slate-100 text-slate-700' };
-      if (sentToFloor(t) && date > t.trainer_handover_date) return { rank: 1, label: `Sent to floor · ${fmtMedium(t.trainer_handover_date)} · awaiting manager`, tone: 'bg-indigo-100 text-indigo-800' };
       if (notJoiningReason(t.exit_reason)) return { rank: 0, label: `${EXIT_LABELS[t.exit_reason]}${t.tcd_lwd ? ` · ${fmtMedium(t.tcd_lwd)}` : ''}`, tone: 'bg-red-100 text-red-800' };
       if (t.exit_reason === 'handover' && t.tcd_lwd && date > t.tcd_lwd) return { rank: 1, label: `Handover · ${fmtMedium(t.tcd_lwd)}`, tone: 'bg-emerald-100 text-emerald-800' };
       if (date < first) return { rank: 2, label: `Joins ${fmtMedium(first)}`, tone: 'bg-sky-100 text-sky-800' };
@@ -79,8 +78,7 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
         const start = p.start || t.joining_date;
         const end = p.end || (notJoiningReason(p.reason) ? start : null); // not joining, no date: just the joining day
         const covers = start <= date && (!end || end >= date);
-        const floor = sentToFloor(t) && t.trainer_handover_date >= weekBefore && t.trainer_handover_date < date;
-        return covers || floor || (end && end >= weekBefore && end < date) || (start >= weekBefore && start <= date);
+        return covers || (end && end >= weekBefore && end < date) || (start >= weekBefore && start <= date);
       });
     };
     const outList = outs.filter(relevant).map((t) => ({ t, ...why(t) }))
@@ -88,7 +86,10 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
     return { active: act, outside: outList.length, outList };
   }, [trainees, date, records, trainerNames]);
 
-  const isLocked = (t) => profile.role === 'trainer' && records[t.id] && records[t.id].source !== 'auto_day1' && date < lockBefore; // an automatic Day 1 can always be corrected
+  // another trainer's trainee (a trainer with "all trainees" view rights can look, not change)
+  const notMine = (t) => profile.role !== 'manager' && trainerOn(t, date) !== profile.id;
+  const isLocked = (t) => notMine(t) || (profile.role === 'trainer' && records[t.id] && date < lockBefore);
+  const viewOnly = active.length > 0 && active.every(notMine);
   const valueOf = (t) => draft[t.id] ?? records[t.id]?.status ?? null;
   const changes = active.filter((t) => draft[t.id] && draft[t.id] !== records[t.id]?.status);
   const markedCount = active.filter((t) => valueOf(t)).length;
@@ -138,7 +139,8 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
           <span className="font-bold text-ink-900">{markedCount}</span> of {active.length} marked
           {changes.length > 0 && <span className="ml-2 rounded-full bg-ink-100 px-2 py-0.5 text-xs font-semibold text-ink-700">{changes.length} unsaved</span>}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {viewOnly && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">🔒 View only – another trainer’s trainees</span>}
+        <div className={`flex flex-wrap items-center gap-2 ${viewOnly ? 'hidden' : ''}`}>
           <span className="text-xs font-semibold text-slate-500">Mark all:</span>
           {MARK_OPTIONS.map((s) => (
             <button key={s} onClick={() => setAll(s)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-300">
@@ -179,7 +181,7 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
                 </div>
                 <div className="text-xs text-slate-400">
                   {[t.employee_code, t._batch?.code, trainerNames?.[trainerOn(t, date)]].filter(Boolean).join(' · ')}
-                  {rec && (rec.source === 'auto_day1' ? <> · Day 1 · marked present automatically</> : <> · saved {fmtTime(rec.marked_at, tz)}{rec.is_late ? ' (late)' : ''}</>)}
+                  {rec && <> · saved {fmtTime(rec.marked_at, tz)}{rec.is_late ? ' (late)' : ''}</>}
                 </div>
               </div>
               <div className="flex items-center gap-1.5" role="radiogroup" aria-label={`Attendance for ${t.name}`}>
@@ -204,7 +206,7 @@ export function RegisterList({ date, trainees, trainerNames, onSaved, maxHeight 
 
       {outside > 0 && (
         <div className="mt-2">
-          <button type="button" data-tour="who-and-why" onClick={() => setShowOut((v) => !v)} className="text-xs font-semibold text-ink-700 hover:underline">
+          <button type="button" onClick={() => setShowOut((v) => !v)} className="text-xs font-semibold text-ink-700 hover:underline">
             {outside} trainee{outside === 1 ? ' is' : 's are'} not on this register for this date · {showOut ? 'Hide' : 'Show who and why'}
           </button>
           {showOut && (

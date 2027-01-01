@@ -18,7 +18,7 @@ export default function TimelinePage() {
   const { trainers } = useTrainers();
   const trainerNames = useMemo(() => Object.fromEntries(trainers.map((t) => [t.id, t.name])), [trainers]);
   const [trainerId, setTrainerId] = useState(() => (profile.role !== 'manager' && profile.report_access ? profile.id : 'all'));
-  const canEdit = isManager || trainerId === profile.id || !profile.report_access;
+  // every day can be opened; another trainer's trainees show locked (view only) in the register
   const [view, setView] = useState('summary'); // summary | grid | <traineeId>
   const [gridDate, setGridDate] = useState(null);
 
@@ -72,10 +72,10 @@ export default function TimelinePage() {
         )}
       />
 
-      {view === 'summary' && <MonthCalendar key={`sum-${trainerId}-${batchId}`} trainees={activePool} editable={canEdit} trainerNames={canSeeAll ? trainerNames : undefined} />}
+      {view === 'summary' && <MonthCalendar key={`sum-${trainerId}-${batchId}`} trainees={activePool} editable trainerNames={canSeeAll ? trainerNames : undefined} />}
       {view === 'grid' && (
         <>
-          <TeamGrid key={`grid-${trainerId}-${batchId}`} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onOpenDate={(k, reload) => { if (canEdit) setGridDate({ k, reload }); }} />
+          <TeamGrid key={`grid-${trainerId}-${batchId}`} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onOpenDate={(k, reload) => setGridDate({ k, reload })} />
           {gridDate && <RegisterModal date={gridDate.k} trainees={activePool} trainerNames={isManager ? trainerNames : undefined} onClose={() => setGridDate(null)} onSaved={gridDate.reload} />}
         </>
       )}
