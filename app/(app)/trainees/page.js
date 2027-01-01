@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, ArrowRightLeft, CheckCheck, ClipboardPaste, Download, Flag, FileUp, Layers, Repeat, Undo2, Pencil, Plus, RotateCcw, Search, Trash2, UserCheck, UserX, X } from 'lucide-react';
+import { ArrowRight, ArrowRightLeft, CheckCheck, ClipboardPaste, Download, RefreshCw, Flag, FileUp, Layers, Repeat, Undo2, Pencil, Plus, RotateCcw, Search, Trash2, UserCheck, UserX, X } from 'lucide-react';
 import { useApp } from '@/components/AppShell';
 import { Empty, ErrorText, Modal, PageHeader, PageLoader, Spinner } from '@/components/ui';
 import { useTrainees, useTrainers } from '@/lib/hooks';
@@ -871,6 +871,17 @@ export default function TraineesPage() {
   const [floor, setFloor] = useState(null); // trainer step: { items, undo }
   const [bulkRag, setBulkRag] = useState(null); // selected trainees for bulk RAG
   const [lmsExport, setLmsExport] = useState(false);
+  const [fetchingCodes, setFetchingCodes] = useState(false);
+  // Fill missing E Codes from Contact Details (email, or name + DOJ)
+  const fetchCodes = async () => {
+    setFetchingCodes(true);
+    const { data, error } = await sb().rpc('fill_trainee_codes');
+    setFetchingCodes(false);
+    if (error) { showToast(error.message, 'error'); return; }
+    const n = (data || []).length;
+    showToast(n ? `${n} E Code${n === 1 ? '' : 's'} filled from Contact Details: ${(data || []).slice(0, 5).map((x) => `${x.trainee} (${x.e_code})`).join(', ')}${n > 5 ? '…' : ''}` : 'No new E Codes found in Contact Details.');
+    if (n) reload();
+  };
   const [feedback, setFeedback] = useState({}); // trainee id → 'taken' | 'shared'
   const loadFeedback = () => sb().from('trainee_feedback').select('trainee_id, status').then(({ data }) => setFeedback(Object.fromEntries((data || []).map((f) => [f.trainee_id, f.status])))).catch(() => { });
   useEffect(() => { loadFeedback(); }, [trainees]);
@@ -956,6 +967,7 @@ export default function TraineesPage() {
         actions={(
           <>
             {isManager && <button data-tour="upload-dossier" className="btn-secondary" onClick={() => setDossier(true)}><FileUp size={16} />Upload Dossier sheet</button>}
+            {isManager && <button className="btn-secondary" onClick={fetchCodes} disabled={fetchingCodes} title="Fill missing E Codes from Contact Details (by email, or name + DOJ)">{fetchingCodes ? <Spinner size={16} /> : <RefreshCw size={16} />}Fetch E Codes</button>}
             <button className="btn-secondary" onClick={() => setNewBatch(true)}><Layers size={16} />New Batch</button>
             <button className="btn-secondary" onClick={() => setBulk(true)}><ClipboardPaste size={16} />Paste from Excel</button>
             <button className="btn-secondary" onClick={() => setLmsExport(true)} title="Download the trainees shown (or ticked) in the LMS user-import format"><Download size={16} />Export to LMS</button>
@@ -1031,7 +1043,7 @@ export default function TraineesPage() {
       {batch && (
         <BatchPanel batch={batch} members={batchMembers} trainerNames={trainerNames} isManager={isManager}
           onSwitchAll={() => setSwitchItems({ items: batchMembers.filter((t) => !t.deleted_at && (isManager || t.trainer_id === profile.id)), title: `Switch ${batch.code} to another trainer` })}
-          onSelectAll={() => { setShow('all'); setSelected(new Set(batchMembers.filter((t) => !t.deleted_at).map((t) => t.id))); }}
+          onSelectAll={() => { setShow('all'); setSelected(new Set(batchMembers.filter((t) => !t.deleted_at && mine(t)).map((t) => t.id))); }}
           onUndoAll={() => undoSwitch(batchMembers)}
           onStatus={setBatchStatus} />
       )}
